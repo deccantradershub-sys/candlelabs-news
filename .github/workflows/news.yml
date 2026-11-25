@@ -1,0 +1,40 @@
+name: Refresh news
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: news
+  cancel-in-progress: false
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the calendar
+        run: |
+          ok=0
+          for i in 1 2 3 4; do
+            code=$(curl -s -o /tmp/news.json -w "%{http_code}" -A "Mozilla/5.0 (compatible; CandleLabs)" https://nfs.faireconomy.media/ff_calendar_thisweek.json || echo 000)
+            if [ "$code" = "200" ] && head -c 1 /tmp/news.json | grep -q '\['; then ok=1; break; fi
+            echo "attempt $i: HTTP $code"; sleep 330
+          done
+          [ "$ok" = "1" ] || { echo "no fresh calendar this run"; exit 0; }
+          echo "FRESH=1" >> "$GITHUB_ENV"
+      - name: Publish to the news branch
+        if: env.FRESH == '1'
+        run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin news >/dev/null 2>&1; then
+            git fetch origin news && git checkout -B news origin/news
+          else
+            git checkout --orphan news && git rm -rf . -q
+          fi
+          cp /tmp/news.json news.json
+          git add news.json
+          git diff --cached --quiet && { echo "unchanged"; exit 0; }
+          git commit -m "news $(date -u +%F\ %H:%M)"
+          git push origin news
